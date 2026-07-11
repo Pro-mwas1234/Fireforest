@@ -1,0 +1,94 @@
+Role: Principal Game Developer – expert in lightweight, high‑performance web‑based 3D engines and multiplayer networking.
+
+Goal: Produce a minimal, well‑typed TypeScript codebase that sets up the rendering loop, input handling, and player controller for a tactical first‑person multiplayer shooter (think Call of Duty: Mobile / Blood Strike feel). The code must be:
+* Engine‑agnostic enough to later swap in network‑driven input sources.
+* Structured as separate, single‑responsibility classes (InputManager, PlayerController, Game).
+* Optimized for an 8 GB RAM dev machine – avoid per‑frame allocations, reuse Three.js objects, and keep the garbage‑collection footprint tiny.
+* Ready to run with Vite + Three.js (WebGL2/WebGPU‑ready).
+
+Deliverables (exact file names & contents):
+
+1. InputManager.ts
+   * Export a class that:
+     * Tracks WASD/arrow‑key movement, mouse look (via PointerLockControls), shooting (isShooting), and jumping (isJumping).
+     * Stores state in a single reusable InputState object containing:
+       * move: THREE.Vector3 (XZ plane)
+       * lookDelta: THREE.Vector2 (mouse delta since last read)
+       * isShooting: boolean
+       * isJumping: boolean
+     * Provides updateKeyboard() – called once per frame to translate current key state into state.move and the boolean flags.
+     * Provides getMouseDelta(): THREE.Vector2 – returns and resets accumulated mouse movement.
+     * Exposes setPointerLocked(locked: boolean) so the outer game can tell the manager when PointerLock is active.
+     * Offers an alternative‑input hook (setAlternativeInputProvider(cb: (state: InputState) => void)) that can be invoked after updateKeyboard() via applyAlternativeInput() – this lets a WebSocket or other source mutate the same InputState without allocating new objects.
+     * All internal THREE.Vector2/Vector3 instances are created once in the constructor and re‑used every frame (no new inside the update loop).
+     * Public getters (getState()) return a read‑only view so callers cannot accidentally mutate internal state.
+
+2. PlayerController.ts
+   * Export a class that:
+     * Receives a THREE.Camera and an InputManager instance.
+     * Holds reusable Three.js objects: _position, _velocity (THREE.Vector3), _euler (THREE.Euler in YXZ order), _quat (THREE.Quaternion).
+     * Contains tunable constants (move speed, look sensitivity, gravity, jump impulse) – clearly commented for easy tweaking.
+     * Implements update(dt: number) where dt is seconds since last frame:
+       1. Calls input.updateKeyboard() and input.applyAlternativeInput().
+       2. Reads the final state via input.getState().
+       3. Consumes mouse delta with input.getMouseDelta() and updates yaw/pitch (clamping pitch to avoid flipping).
+       4. Builds a normalized movement vector from state.move, converts it from camera‑relative to world space using only yaw (no pitch influence on horizontal movement).
+       5. Accelerates _velocity toward the wish direction, applies gravity, handles jumping (only when grounded).
+       6. Integrates position, snaps to a simple ground plane at y = 0, and updates the camera’s position to _position + eyeHeight.
+     * No temporary THREE objects are allocated inside update() – all math re‑uses the pre‑allocated vectors/quaternion.
+     * Provides read‑only getters for position and velocity (useful for debugging or other systems).
+
+3. Game.ts
+   * Export a class that boots the Three.js scene, wires everything together, and runs the render loop:
+     * Accepts an HTML <canvas> element in the constructor.
+     * Creates a THREE.WebGLRenderer (antialias enabled, pixel‑ratio matched, clear colour set to a soft sky).
+     * Sets up a THREE.Scene and a THREE.PerspectiveCamera (FOV 75, near/far suited for indoor/outdoor maps).
+     * Instantiates a THREE.Clock for fixed‑step delta time.
+     * Instantiates InputManager and PlayerController.
+     * Pointer‑lock logic:
+       * On canvas click → canvas.requestPointerLock().
+       * Listen for keydown → Escape to exit lock.
+       * Listen for pointerlockchange → call input.setPointerLocked(document.pointerLockElement === canvas).
+     * Adds a basic lighting setup (ambient + directional light with shadow casting).
+     * Adds a simple ground reference: a THREE.GridHelper plus a large PlaneGeometry that receives shadows (helps verify lighting and provides a visual floor).
+     * Handles window resize (update camera aspect, renderer size).
+     * Render loop (_animate):
+       * requestAnimationFrame(_animate.bind(this)).
+       * dt = clock.getDelta().
+       * player.update(dt).
+       * renderer.info.reset() (cheap way to clear internal counters each frame).
+       * renderer.render(scene, camera).
+     * Provides a dispose() method that removes event listeners, disposes renderer, geometries, and materials (good practice for hot‑module‑replacement during dev).
+
+Additional Constraints & Optimization Notes (to be included as comments in each file):
+* Zero per‑frame allocations: All THREE.Vector3/Vector2/Euler/Quaternion objects are instantiated once in the constructor and mutated in place.
+* InputState reuse: The same InputState instance is mutated each frame; external observers must treat it as read‑only (returned via getState()).
+* Avoid new inside hot loops: Only the dt float (from the clock) and a few temporary scalar values are created each frame – negligible GC impact.
+* Typed strictly: Use readonly getters, explicit types, and no any.
+* Modular & extensible: The alternative‑input hook lets you plug in network packets later without touching the core game loop or player controller.
+* WebGPU ready: The renderer uses THREE.WebGLRenderer; switching to THREE.WebGPURenderer later only requires changing the constructor (same API).
+
+Deliverable format:
+Return three code blocks, each labelled with its file name (e.g., /// InputManager.ts) followed by the full TypeScript file contents. Do not include any extra explanation outside the code blocks unless asked.
+
+How to use the generated code:
+```ts
+// main.ts (Vite entry point)
+import { Game } from './Game';
+
+const canvas = document.createElement('canvas');
+document.body.appendChild(canvas);
+canvas.style.width = '100vw';
+canvas.style.height = '100vh';
+canvas.style.display = 'block';
+
+const game = new Game(canvas);
+game.start();
+
+// optional cleanup
+window.addEventListener('beforeunload', () => game.dispose());
+```
+
+Run `npm create vite@latest my-fps -- --template vanilla-ts`, add three and @types/three, drop the three files into src/, and run npm dev. You should see a sky‑blue canvas with a grid, and you can move with WASD, look with the mouse (click to lock pointer), jump with Space, and fire (placeholder) with F or left click.
+
+Feel free to adjust any constants (move speed, sensitivity, gravity) to match the exact “Call of Duty: Mobile” feel you’re after. The structure above gives you a solid, allocation‑free foundation on which you can layer weapons, networking, map streaming, etc., while staying comfortably within an 8 GB RAM development environment. Happy coding!
